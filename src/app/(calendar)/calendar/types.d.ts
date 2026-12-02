@@ -25,6 +25,8 @@ export type CalendarEvent = {
   /** Set on events created from an emailed invitation: needs-action (pending), tentative or accepted. */
   responseStatus?: string | null;
   inviteMessageId?: string | null;
+  /** The mailbox this event sends its invitations from; null when it has none, so nothing is ever emailed for it. */
+  mailboxId?: string | null;
   /** JSON map of guest address to accepted, tentative or declined. */
   attendeeResponses?: string | null;
 };

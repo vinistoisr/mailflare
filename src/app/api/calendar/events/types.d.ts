@@ -1,3 +1,4 @@
+import type { SendUpdates } from "@/lib/calendar/guests";
 import type { CalendarRepeat } from "@/lib/calendar/types";
 
 export type CalendarEventInput = {
@@ -5,6 +6,8 @@ export type CalendarEventInput = {
 	description?: string;
 	location?: string;
 	attendees?: string[];
+	/** Who is emailed about this save or delete: every guest (default), only guests this save adds, or nobody. */
+	sendUpdates?: SendUpdates;
 	color?: string;
 	repeat?: CalendarRepeat;
 	repeatDays?: number[];

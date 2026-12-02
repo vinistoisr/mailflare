@@ -40,6 +40,14 @@ import {
 import clsx from "clsx";
 import { DialogFrame } from "@/components/dialog-frame";
 import { Select } from "@/components/ui/select";
+import { GuestInput } from "./guest-input";
+import { SendUpdatesDialog, type SendUpdatesRequest } from "./send-updates-dialog";
+import { normalizeGuestAddress, normalizeGuests, parseStoredGuests, sendPrompt, type SendUpdates } from "@/lib/calendar/guests";
+
+/** What a guest sees of an event. A change to any of it is worth an update email; colour and reminder are not. */
+function detailsSignature(v: { title: string; description: string; location: string; startsAt: string; endsAt: string; repeat: CalendarRepeat; repeatDays: number[]; repeatInterval: number; repeatWeekday: number | null; repeatWeek: number | null }): string {
+  return JSON.stringify([v.title.trim(), v.description.trim(), v.location.trim(), v.startsAt, v.endsAt, v.repeat, v.repeat === "weekdays" ? v.repeatDays : null, v.repeat === "none" ? null : v.repeatInterval, v.repeat === "monthly" ? [v.repeatWeekday, v.repeatWeek] : null]);
+}
 
 const eventFieldClass = "h-9 border-transparent bg-transparent px-2 shadow-none hover:bg-white/60 focus:border-blue-600 focus:bg-white focus:shadow-sm";
 // The header slot is a node in the layout; it never changes once mounted, so there is nothing to subscribe to.
@@ -100,7 +108,11 @@ export default function CalendarPage() {
   const [durationOptionsOpen, setDurationOptionsOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [closingEventEditor, setClosingEventEditor] = useState(false);
-  const [guests, setGuests] = useState("");
+  const [guests, setGuests] = useState<string[]>([]);
+  const [sendRequest, setSendRequest] = useState<SendUpdatesRequest | null>(null);
+  const sendAnswer = useRef<((choice: SendUpdates | null) => void) | null>(null);
+  // The guest-visible details of the event as it was opened, to tell whether a save changes anything guests would see.
+  const detailsBaseline = useRef("");
   const [location, setLocation] = useState("");
   const [description, setDescription] = useState("");
   const [editing, setEditing] = useState<CalendarEvent | null>(null);
@@ -224,7 +236,7 @@ export default function CalendarPage() {
     setRepeatWeek(null);
     setMonthlyMode("day");
     setReminderMinutes(null);
-    setGuests("");
+    setGuests([]);
     setLocation("");
     setDescription("");
     setStartsAt(formatLocalDateTime(start));
@@ -234,12 +246,40 @@ export default function CalendarPage() {
     setAdding(true);
   }
 
+  function askSendUpdates(request: SendUpdatesRequest): Promise<SendUpdates | null> {
+    return new Promise((resolve) => {
+      sendAnswer.current = resolve;
+      setSendRequest(request);
+    });
+  }
+  function answerSendUpdates(choice: SendUpdates | null) {
+    setSendRequest(null);
+    sendAnswer.current?.(choice);
+    sendAnswer.current = null;
+  }
+  const senderAddress = selectedMailbox?.senderAddresses?.[0] ?? (selectedMailbox ? `${selectedMailbox.localPart}@${selectedMailbox.hostname}` : "");
+
   async function addEvent() {
+    if (pendingAction !== null || sendRequest) return;
+    const editedStart = editing && startsAt === formatLocalDateTime(new Date(editing.startsAt)) ? new Date(editing.startsAt) : parseUserDateTimeLocal(startsAt);
+    const editedEnd = editing && endsAt === formatLocalDateTime(new Date(editing.endsAt)) ? new Date(editing.endsAt) : parseUserDateTimeLocal(endsAt);
+    if (!editedStart || !editedEnd || editedEnd <= editedStart) { toast.error(t("calendar.invalidTimes")); return; }
+    if (guests.some((entry) => normalizeGuestAddress(entry) === null)) { toast.error(t("calendar.guestsInvalidSave")); return; }
+    const nextGuests = normalizeGuests(guests);
+    // An invitation received by mail is never announced to its guests from here, so there is nothing to ask.
+    const receivedInvite = !!editing && (editing.responseStatus != null || editing.inviteMessageId != null);
+    // Saving a series from now on gives its guests a new series (the old one is cut short), so a series with guests always asks.
+    const detailsChanged = !editing || editing.repeat !== "none" || detailsSignature({ title, description, location, startsAt, endsAt, repeat, repeatDays, repeatInterval, repeatWeekday: repeat === "monthly" && monthlyMode === "weekday" ? repeatWeekday : null, repeatWeek: repeat === "monthly" && monthlyMode === "weekday" ? repeatWeek : null }) !== detailsBaseline.current;
+    // Only a save that changes what guests see, or who the guests are, is worth asking about; any other save mails nobody.
+    const prompt = selectedMailbox && senderAddress && (!editing || editing.mailboxId) && !receivedInvite ? sendPrompt({ created: !editing, previous: editing ? parseStoredGuests(editing.attendees) : [], next: nextGuests, detailsChanged }) : null;
+    let sendUpdates: SendUpdates = "none";
+    if (prompt) {
+      const choice = await askSendUpdates(prompt);
+      if (!choice) return;
+      sendUpdates = choice;
+    }
     setPendingAction("save");
     try {
-      const editedStart = editing && startsAt === formatLocalDateTime(new Date(editing.startsAt)) ? new Date(editing.startsAt) : parseUserDateTimeLocal(startsAt);
-      const editedEnd = editing && endsAt === formatLocalDateTime(new Date(editing.endsAt)) ? new Date(editing.endsAt) : parseUserDateTimeLocal(endsAt);
-      if (!editedStart || !editedEnd || editedEnd <= editedStart) { toast.error(t("calendar.invalidTimes")); return; }
       const movingToPast = Boolean(editing && editing.repeat !== "none" && editedStart.getTime() < Date.now() && editedStart.getTime() !== new Date(editing.startsAt).getTime());
       const effectiveFrom = editing && editing.repeat !== "none" && !movingToPast ? new Date() : null;
       let savedStart = editedStart;
@@ -262,13 +302,12 @@ export default function CalendarPage() {
         method: editing ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title, startsAt: savedStart.toISOString(), endsAt: savedEnd.toISOString(), color, repeat, repeatDays, repeatAnchorDay, repeatInterval: interval, repeatWeekday: weekday, repeatWeek: week, reminderMinutes, effectiveFrom: effectiveFrom?.toISOString(), moveOccurrenceToPast: movingToPast, attendees: guests.split(","),
+          title, startsAt: savedStart.toISOString(), endsAt: savedEnd.toISOString(), color, repeat, repeatDays, repeatAnchorDay, repeatInterval: interval, repeatWeekday: weekday, repeatWeek: week, reminderMinutes, effectiveFrom: effectiveFrom?.toISOString(), moveOccurrenceToPast: movingToPast, attendees: nextGuests, sendUpdates,
           timeZone: getUserTimeZone(),
           description,
           location,
           mailboxId: selectedMailbox?.id,
-          from: selectedMailbox?.senderAddresses?.[0] ??
-            (selectedMailbox ? `${selectedMailbox.localPart}@${selectedMailbox.hostname}` : ""),
+          from: senderAddress,
         }),
       });
       if (response.ok) {
@@ -288,15 +327,24 @@ export default function CalendarPage() {
   }
 
   async function deleteEvent(id: string) {
+    if (pendingAction !== null || sendRequest) return;
     const recurring = editing && editing.repeat !== "none";
-    if (!await confirmDestructive(recurring ? t("calendar.deleteFuture") : t("calendar.deleteEvent"))) return;
+    // Only the organizer tells guests: an invitation received by mail belongs to the sender of that invitation.
+    const guestList = editing && editing.responseStatus == null && editing.inviteMessageId == null ? parseStoredGuests(editing.attendees) : [];
+    let sendUpdates: SendUpdates = "none";
+    if (guestList.length && selectedMailbox && senderAddress && editing?.mailboxId) {
+      // The dialog is the confirmation: "Delete without notifying" and "Delete and notify guests" both delete.
+      const choice = await askSendUpdates({ created: false, deleting: true, total: guestList.length, added: 0, removed: guestList.length });
+      if (!choice) return;
+      sendUpdates = choice;
+    } else if (!await confirmDestructive(recurring ? t("calendar.deleteFuture") : t("calendar.deleteEvent"))) return;
     setPendingAction(id);
     try {
       const effectiveFrom = recurring ? new Date().toISOString() : undefined;
-      const from = selectedMailbox?.senderAddresses?.[0] ??
-        (selectedMailbox ? `${selectedMailbox.localPart}@${selectedMailbox.hostname}` : "");
-      const response = await authFetch(`/api/calendar/events/${id}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ effectiveFrom, from }) });
+      const response = await authFetch(`/api/calendar/events/${id}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ effectiveFrom, sendUpdates, from: senderAddress }) });
       if (response.ok) {
+        const result = (await response.json().catch(() => ({}))) as { inviteErrors?: string[] };
+        if (result.inviteErrors?.length) toast.error(t("calendar.inviteFailed"));
         setEventsVersion((version) => version + 1);
         setClosingEventEditor(true);
       } else {
@@ -328,7 +376,14 @@ export default function CalendarPage() {
     setStartsAt(formatLocalDateTime(new Date(event.startsAt)));
     setEndsAt(formatLocalDateTime(new Date(event.endsAt)));
     setDurationOptionsOpen(false);
-    setGuests(JSON.parse(event.attendees || "[]").join(", "));
+    setGuests(parseStoredGuests(event.attendees));
+    detailsBaseline.current = detailsSignature({
+      title: event.title, description: event.description ?? "", location: event.location ?? "",
+      startsAt: formatLocalDateTime(new Date(event.startsAt)), endsAt: formatLocalDateTime(new Date(event.endsAt)),
+      repeat: event.repeat, repeatDays: event.repeat === "weekdays" ? parseCalendarRepeatDays(event.repeatDays) : DEFAULT_REPEAT_DAYS,
+      repeatInterval: Number.isInteger(event.repeatInterval) && (event.repeatInterval as number) >= 1 && (event.repeatInterval as number) <= 999 ? event.repeatInterval as number : 1,
+      repeatWeekday: hasNth ? event.repeatWeekday ?? null : null, repeatWeek: hasNth ? event.repeatWeek ?? null : null,
+    });
     setClosingEventEditor(false);
     setAdding(true);
   }
@@ -339,6 +394,19 @@ export default function CalendarPage() {
       setResizingEvent(null);
       setDragPreview(null);
       return;
+    }
+    // Moving an event in the grid updates its guests too, so it asks the same question as saving does.
+    const eventGuests = event.responseStatus == null && event.inviteMessageId == null ? parseStoredGuests(event.attendees) : [];
+    let sendUpdates: SendUpdates = "none";
+    if (eventGuests.length && selectedMailbox && senderAddress && event.mailboxId) {
+      const choice = await askSendUpdates({ created: false, total: eventGuests.length, added: 0, removed: 0 });
+      if (!choice) {
+        setDraggedEvent(null);
+        setResizingEvent(null);
+        setDragPreview(null);
+        return;
+      }
+      sendUpdates = choice;
     }
     setPendingAction(event.id);
     // Non-recurring events move in place right away; the refetch below confirms.
@@ -366,6 +434,7 @@ export default function CalendarPage() {
           description: event.description,
           location: event.location,
           attendees: JSON.parse(event.attendees || "[]"),
+          sendUpdates,
           color: event.color,
           repeat: event.repeat,
           repeatDays: parseCalendarRepeatDays(event.repeatDays),
@@ -389,6 +458,8 @@ export default function CalendarPage() {
         return;
       }
       saved = true;
+      const result = (await response.json().catch(() => ({}))) as { inviteErrors?: string[] };
+      if (result.inviteErrors?.length) toast.error(t("calendar.inviteFailed"));
       setEventsVersion((version) => version + 1);
     } catch {
       toast.error(t("calendar.updateTimeFailed"));
@@ -620,11 +691,12 @@ export default function CalendarPage() {
       </section>
 
       <CalendarSubscribeDialog open={subscribeOpen} onOpenChange={setSubscribeOpen} />
+      <SendUpdatesDialog request={sendRequest} onChoose={answerSendUpdates} />
       <InviteResponseDialog event={pendingInvite} onClose={() => setPendingInvite(null)} onAnswered={() => setEventsVersion((version) => version + 1)} />
 
       {adding && createPortal(
         <div className={clsx("dialog-overlay fixed inset-0 z-[120] flex items-center justify-center bg-black/35 p-4 dark:bg-black/55", closingEventEditor && "pointer-events-none")} data-state={closingEventEditor ? "closed" : "open"}>
-          <DialogFrame label={editing ? t("calendar.editEvent") : t("calendar.createEvent")} onClose={() => { if (pendingAction !== "save") setClosingEventEditor(true); }} className="dialog-content max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-6" data-state={closingEventEditor ? "closed" : "open"}
+          <DialogFrame label={editing ? t("calendar.editEvent") : t("calendar.createEvent")} onClose={() => { if (pendingAction === null) setClosingEventEditor(true); }} className="dialog-content max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-6" data-state={closingEventEditor ? "closed" : "open"}
             onAnimationEnd={(event) => {
               if (!closingEventEditor || event.target !== event.currentTarget) return;
               setAdding(false);
@@ -634,7 +706,7 @@ export default function CalendarPage() {
             <div className="flex items-start gap-3">
               <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t("calendar.addTitle")} aria-label={t("calendar.eventName")}
                 className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-2xl font-medium text-neutral-900 outline-none placeholder:text-neutral-500 hover:bg-white/60 focus:border-blue-600 focus:bg-white" />
-              <button type="button" aria-label={t("calendar.closeEditor")} disabled={pendingAction === "save"} onClick={() => setClosingEventEditor(true)} className="shrink-0 rounded-full p-1 text-neutral-600 hover:bg-neutral-200 disabled:opacity-50"><X className="h-5 w-5" /></button>
+              <button type="button" aria-label={t("calendar.closeEditor")} disabled={pendingAction !== null} onClick={() => setClosingEventEditor(true)} className="shrink-0 rounded-full p-1 text-neutral-600 hover:bg-neutral-200 disabled:opacity-50"><X className="h-5 w-5" /></button>
             </div>
             <div className="mt-4 space-y-2">
               <div className="grid grid-cols-[24px_minmax(0,1fr)] items-start gap-3">
@@ -757,7 +829,7 @@ export default function CalendarPage() {
               </div>
               <div className="grid grid-cols-[24px_minmax(0,1fr)] items-center gap-3">
                 <UsersRound aria-hidden="true" className="h-5 w-5 text-neutral-600" />
-                <Input value={guests} onChange={(event) => setGuests(event.target.value)} placeholder={t("calendar.addGuests")} aria-label={t("calendar.guestsLabel")} className={eventFieldClass} />
+                <GuestInput id="calendar-guests" value={guests} onChange={setGuests} placeholder={t("calendar.addGuests")} label={t("calendar.guestsLabel")} mailboxId={selectedMailbox?.id} disabled={pendingAction === "save"} />
                 {guestReplies && <p className="mt-1 px-2 text-xs text-neutral-600">{t("calendar.guestResponses", { list: guestReplies })}</p>}
                 {occurrenceReplies && <p className="mt-1 px-2 text-xs text-neutral-600">{t("calendar.occurrenceResponses", { list: occurrenceReplies })}</p>}
               </div>
@@ -783,7 +855,7 @@ export default function CalendarPage() {
                 <div />
                 <div className="flex justify-between gap-2">
                   <div>{editing && <Button variant="ghost" disabled={pendingAction !== null} onClick={() => void deleteEvent(editing.id)} className="px-2 text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" />{t("common.delete")}</Button>}</div>
-                  <Button onClick={() => void addEvent()} disabled={!title.trim() || !parseUserDateTimeLocal(startsAt) || !parseUserDateTimeLocal(endsAt) || parseUserDateTimeLocal(endsAt)! <= parseUserDateTimeLocal(startsAt)! || (repeat === "weekdays" && repeatDays.length === 0) || (repeat === "monthly" && monthlyMode === "weekday" && (repeatWeekday == null || repeatWeek == null)) || pendingAction === "save"} className="rounded-full bg-blue-600 px-6 text-white hover:bg-blue-700">
+                  <Button onClick={() => void addEvent()} disabled={!title.trim() || !parseUserDateTimeLocal(startsAt) || !parseUserDateTimeLocal(endsAt) || parseUserDateTimeLocal(endsAt)! <= parseUserDateTimeLocal(startsAt)! || (repeat === "weekdays" && repeatDays.length === 0) || (repeat === "monthly" && monthlyMode === "weekday" && (repeatWeekday == null || repeatWeek == null)) || guests.some((entry) => normalizeGuestAddress(entry) === null) || sendRequest !== null || pendingAction !== null} className="rounded-full bg-blue-600 px-6 text-white hover:bg-blue-700">
                     {pendingAction === "save" ? t("common.saving") : t("settings.autoReply.save")}
                   </Button>
                 </div>

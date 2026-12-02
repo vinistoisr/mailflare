@@ -6,6 +6,7 @@ import { getEnv } from "@/lib/cloudflare";
 import { newId } from "@/lib/ids";
 import { sendEmail } from "@/lib/email/send";
 import { sendToAttendees } from "@/lib/calendar/invite-delivery";
+import { normalizeGuests, parseSendUpdates } from "@/lib/calendar/guests";
 import { assertInviteesAllowed } from "@/lib/deliverability/suppression";
 import { SuppressedRecipientError, suppressedRecipientBody } from "@/lib/deliverability/suppression-utils";
 import { createCalendarInvitation } from "@/lib/calendar/utils";
@@ -66,12 +67,14 @@ export async function POST(request: Request) {
 	if (repeat !== "monthly" && (repeatWeekday != null || repeatWeek != null)) return NextResponse.json({ error: "Weekday repeats are only valid for monthly events" }, { status: 400 });
 	if (repeat === "monthly" && (repeatWeekday == null) !== (repeatWeek == null)) return NextResponse.json({ error: "Set both a weekday and a week for this repeat" }, { status: 400 });
 	// A listed-days repeat steps day by day, so its interval is always 1.
-	const attendees = (input.attendees ?? []).map((email) => email.trim()).filter((email) => /^\S+@\S+\.\S+$/.test(email));
-	if (attendees.length && input.mailboxId && !calendarKeyCanSendInvitations(key, input.mailboxId)) return NextResponse.json({ error: "Sending invitations requires mail send permission for this mailbox" }, { status: 403 });
-	if (attendees.length && input.mailboxId) {
+	const attendees = normalizeGuests(input.attendees);
+	// "none" saves the guest list without emailing anyone.
+	const sendInvitations = parseSendUpdates(input.sendUpdates) !== "none" && attendees.length > 0 && !!input.mailboxId;
+	if (sendInvitations && !calendarKeyCanSendInvitations(key, input.mailboxId)) return NextResponse.json({ error: "Sending invitations requires mail send permission for this mailbox" }, { status: 403 });
+	if (sendInvitations) {
 		// Before the event is stored: a refused invitation leaves nothing behind, so a retry cannot duplicate it.
 		try {
-			await assertInviteesAllowed(env, { userId: user.id, mailboxId: input.mailboxId, from: input.from ?? "", attendees });
+			await assertInviteesAllowed(env, { userId: user.id, mailboxId: input.mailboxId!, from: input.from ?? "", attendees });
 		} catch (error) {
 			if (error instanceof SuppressedRecipientError) return NextResponse.json(suppressedRecipientBody(error), { status: 422 });
 			throw error;
@@ -81,7 +84,7 @@ export async function POST(request: Request) {
 	const savedEvent = { ...event, timeZone: input.timeZone ? normalizeTimeZone(input.timeZone) : getRequestTimeZone(request, user.timeZone) };
 	await getDb(env).insert(calendarEvents).values(savedEvent);
 	let inviteErrors: string[] = [];
-	if (attendees.length && input.mailboxId) {
+	if (sendInvitations) {
 		const calendarFile = createCalendarInvitation({ title: event.title, description: event.description, location: event.location, startsAt, endsAt, uid: event.id, organizer: input.from || undefined, attendees, sequence: 0, reminderMinutes: event.reminderMinutes, repeat, repeatDays, repeatAnchorDay: event.repeatAnchorDay, repeatUntil: null, repeatInterval, repeatWeekday, repeatWeek, excludedOccurrences: [], overrides: [] });
 		inviteErrors = await sendToAttendees(attendees, (to) => sendEmail(env, { userId: user.id, mailboxId: input.mailboxId!, from: input.from ?? "", to, subject: `Invitation: ${event.title}`, text: event.description || `You are invited to ${event.title}.`, attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: calendarFile }] }));
 	}
