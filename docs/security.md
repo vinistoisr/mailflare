@@ -80,5 +80,6 @@ Creating a key that reaches mail or administers the install needs a fresh identi
 ## Related
 
 - [API](api.md)
+- [Sign in with Cloudflare Access](cloudflare-access.md)
 - [Spam protection](spam-protection.md)
 - [Report a vulnerability](../.github/SECURITY.md)

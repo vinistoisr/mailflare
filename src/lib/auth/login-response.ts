@@ -13,16 +13,19 @@ export async function completeLogin(
 	env: CloudflareEnv,
 	request: Request,
 	userId: string,
-	options: { activity?: AuthActivityAction; body?: Record<string, unknown> } = {},
+	options: { activity?: AuthActivityAction; body?: Record<string, unknown>; redirectTo?: URL } = {},
 ): Promise<NextResponse> {
 	const token = await createSession(env, userId);
 	await recordAuthActivity(env, { action: options.activity ?? "auth.login", userId, request });
-	const response = NextResponse.json({
-		ok: true,
-		token,
-		redirect: "/inbox",
-		...options.body,
-	});
+	// A browser navigation (single sign-on) gets a redirect; the sign-in forms get JSON.
+	const response = options.redirectTo
+		? NextResponse.redirect(options.redirectTo)
+		: NextResponse.json({
+			ok: true,
+			token,
+			redirect: "/inbox",
+			...options.body,
+		});
 	response.headers.set("Cache-Control", "no-store");
 	response.cookies.set(SESSION_COOKIE, token, {
 		httpOnly: true,

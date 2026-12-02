@@ -182,6 +182,7 @@ A schema change needs a migration for each database type. See [migrations](docs/
 - [DMARC aggregate reports](docs/dmarc-reports.md)
 - [MTA-STS and TLS reports](docs/mta-sts.md)
 - [Security notes](docs/security.md)
+- [Sign in with Cloudflare Access](docs/cloudflare-access.md)
 - [API and integrations](docs/api.md)
 - [Interface languages](docs/localization.md)
 
