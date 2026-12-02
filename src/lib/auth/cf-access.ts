@@ -10,6 +10,8 @@ import { users } from "@/db/schema";
  * account in without a password. Nothing here runs when either variable is unset.
  */
 export const ACCESS_JWT_HEADER = "Cf-Access-Jwt-Assertion";
+/** Ends the Access login for this hostname; Access serves it at every protected origin. */
+export const ACCESS_LOGOUT_PATH = "/cdn-cgi/access/logout";
 
 type AccessEnv = Pick<CloudflareEnv, "CF_ACCESS_TEAM_DOMAIN" | "CF_ACCESS_AUD">;
 type Jwk = JsonWebKey & { kid?: string };

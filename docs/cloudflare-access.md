@@ -12,6 +12,8 @@ Access sits in front of your Mailflare URL. After someone passes its policy, eve
 
 Accounts are not created by this. The person needs a Mailflare account first, with the same email as their Access login (or a mapping, below). Disabled and deleted accounts cannot sign in. If the token or the account does not match, `/login?sso=failed` shows the normal password form.
 
+**Signing out** ends the Access login too, by going to `/cdn-cgi/access/logout`. Without that, `/login` would sign the person straight back in. If another account is signed in on the same browser, Mailflare switches to it and stays in the app.
+
 ## Set it up
 
 1. In Cloudflare Zero Trust, open **Access > Applications**, choose **Add an application > Self-hosted**, and enter your Mailflare hostname. Add a policy that allows the people who should reach it.

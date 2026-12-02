@@ -5,6 +5,7 @@ import { deleteSession, getUserFromSession, SESSION_COOKIE } from "@/lib/auth/se
 import { ACCOUNTS_COOKIE, cookieOptions, parseAccountTokens, resolveAccounts, serializeAccountTokens } from "@/lib/auth/accounts";
 import { recordAuthActivity } from "@/lib/auth/activity";
 import { hasValidSessionMutationOrigin } from "@/lib/auth/origin";
+import { ACCESS_LOGOUT_PATH, isAccessConfigured } from "@/lib/auth/cf-access";
 
 export async function POST(request: Request) {
 	if (!hasValidSessionMutationOrigin(request)) return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
@@ -25,7 +26,11 @@ export async function POST(request: Request) {
 		parseAccountTokens(jar.get(ACCOUNTS_COOKIE)?.value).filter((entry) => entry !== token),
 	);
 	const next = remaining[remaining.length - 1];
-	const response = NextResponse.json({ ok: true, ...(next ? { token: next.token, redirect: "/inbox" } : {}) });
+	// Behind Cloudflare Access, /login would sign the person straight back in; the client ends the Access login too.
+	const response = NextResponse.json({
+		ok: true,
+		...(next ? { token: next.token, redirect: "/inbox" } : isAccessConfigured(env) ? { accessLogout: ACCESS_LOGOUT_PATH } : {}),
+	});
 	response.headers.set("Cache-Control", "no-store");
 	response.cookies.set(SESSION_COOKIE, next?.token ?? "", cookieOptions(next ? undefined : 0));
 	response.cookies.set(
