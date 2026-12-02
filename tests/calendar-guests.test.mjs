@@ -10,12 +10,13 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dir = mkdtempSync(join(tmpdir(), "mailflare-calendar-guests-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
 await build({
-	entryPoints: { guests: join(root, "src/lib/calendar/guests.ts"), delivery: join(root, "src/lib/calendar/invite-delivery.ts") },
+	entryPoints: { guests: join(root, "src/lib/calendar/guests.ts"), delivery: join(root, "src/lib/calendar/invite-delivery.ts"), utils: join(root, "src/lib/calendar/utils.ts") },
 	outdir: dir, outExtension: { ".js": ".mjs" }, bundle: true, platform: "node", format: "esm", logLevel: "silent",
 	alias: { "@": join(root, "src") },
 });
 const guests = await import(pathToFileURL(join(dir, "guests.mjs")).href);
-const { invitationMessage, cancellationFile } = await import(pathToFileURL(join(dir, "delivery.mjs")).href);
+const { invitationMessage, cancellationFile, calendarAttachment } = await import(pathToFileURL(join(dir, "delivery.mjs")).href);
+const { createCalendarInvitation } = await import(pathToFileURL(join(dir, "utils.mjs")).href);
 
 const ana = "ana@example.com";
 const bob = "bob@example.com";
@@ -89,6 +90,23 @@ test("a cancellation file keeps the event's UID and raises the revision above ev
 	assert.doesNotMatch(file, /RRULE/);
 	const fresh = new TextDecoder().decode(cancellationFile({ ...event, eventSequence: null }, "me@example.com", [ana]));
 	assert.match(fresh, /SEQUENCE:1/);
+});
+
+test("the method is in the attachment's content type as well as in the file", () => {
+	const content = new ArrayBuffer(0);
+	assert.deepEqual(calendarAttachment("REQUEST", content), { filename: "invite.ics", type: "text/calendar; method=REQUEST; charset=utf-8", content });
+	assert.equal(calendarAttachment("CANCEL", content).type, "text/calendar; method=CANCEL; charset=utf-8");
+});
+
+test("a cancellation does not ask the guest to reply; an invitation still does", () => {
+	const startsAt = new Date("2026-12-03T18:00:00Z");
+	const base = { title: "Planning", description: "", location: "", startsAt, endsAt: new Date("2026-12-03T19:00:00Z"), uid: "evt_1", organizer: "me@example.com", attendees: [ana], sequence: 0, reminderMinutes: null, repeat: "none", repeatDays: [], repeatAnchorDay: null, repeatUntil: null, repeatInterval: 1, repeatWeekday: null, repeatWeek: null, excludedOccurrences: [], overrides: [] };
+	const decode = (file) => new TextDecoder().decode(file).replaceAll("\r\n ", "");
+	const cancel = decode(createCalendarInvitation({ ...base, method: "CANCEL" }));
+	assert.match(cancel, /ATTENDEE;ROLE=REQ-PARTICIPANT:mailto:ana@example\.com/);
+	assert.doesNotMatch(cancel, /RSVP|NEEDS-ACTION/);
+	const request = decode(createCalendarInvitation({ ...base, method: "REQUEST" }));
+	assert.match(request, /ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:ana@example\.com/);
 });
 
 test("'new guests only' is offered whenever it differs from 'everyone'", () => {

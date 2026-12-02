@@ -5,7 +5,7 @@ import { calendarEventOverrides, calendarEvents } from "@/db/schema";
 import { getEnv } from "@/lib/cloudflare";
 import { createCalendarInvitation } from "@/lib/calendar/utils";
 import { sendEmail } from "@/lib/email/send";
-import { cancellationFile, invitationMessage, sendToAttendees } from "@/lib/calendar/invite-delivery";
+import { calendarAttachment, cancellationFile, invitationMessage, sendToAttendees } from "@/lib/calendar/invite-delivery";
 import { addedGuests, cancellationRecipients, guestKey, invitationRecipients, normalizeGuests, parseSendUpdates, parseStoredGuests } from "@/lib/calendar/guests";
 import type { CalendarEventInput } from "../types";
 import type { CalendarEventRouteParams } from "./types";
@@ -49,7 +49,7 @@ export async function PATCH(request: Request, { params }: CalendarEventRoutePara
 	const canMail = sendUpdates !== "none" && !!existing.mailboxId && !!input.from && !isInboundInvite;
 	const addedKeys = new Set(addedGuests(previousGuests, attendees).map(guestKey));
 	const mail = (recipients: string[], kind: (to: string) => "invite" | "update", title: string, description: string, file: (to: string) => ArrayBuffer) =>
-		sendToAttendees(recipients, (to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, ...invitationMessage(kind(to), title, description), attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: file(to) }] }));
+		sendToAttendees(recipients, (to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, ...invitationMessage(kind(to), title, description), attachments: [calendarAttachment("REQUEST", file(to))] }));
 	const inviteErrors: string[] = [];
 	if (input.moveOccurrenceToPast) {
 		if (!occurrence || existing.repeat === "none" || startsAt >= new Date()) return NextResponse.json({ error: "Choose a past time for this occurrence" }, { status: 400 });
@@ -160,7 +160,7 @@ export async function PATCH(request: Request, { params }: CalendarEventRoutePara
 		const removed = cancellationRecipients(sendUpdates, previousGuests, attendees);
 		if (removed.length) {
 			const cancelFile = cancellationFile(existing, input.from!, removed);
-			inviteErrors.push(...await sendToAttendees(removed, (to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, ...invitationMessage("cancel", existing.title), attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: cancelFile }] })));
+			inviteErrors.push(...await sendToAttendees(removed, (to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, ...invitationMessage("cancel", existing.title), attachments: [calendarAttachment("CANCEL", cancelFile)] })));
 		}
 	}
 	return NextResponse.json(inviteErrors.length ? { ok: true, inviteErrors: [...new Set(inviteErrors)] } : { ok: true });
@@ -196,14 +196,14 @@ export async function DELETE(request: Request, { params }: CalendarEventRoutePar
 		if (canMail) {
 			const overrides = (await db.select().from(calendarEventOverrides).where(eq(calendarEventOverrides.eventId, existing.id))).filter((override) => override.occurrenceMs < effectiveFrom.getTime()).map((override) => ({ recurrenceId: new Date(override.occurrenceMs), startsAt: override.startsAt, endsAt: override.endsAt }));
 			const file = createCalendarInvitation({ title: existing.title, description: existing.description, location: existing.location, startsAt: existing.startsAt, endsAt: existing.endsAt, uid: existing.id, organizer: input.from, attendees: guests, sequence: nextSequence, reminderMinutes: existing.reminderMinutes, repeat: existing.repeat, repeatDays: parseCalendarRepeatDays(existing.repeatDays), repeatAnchorDay: existing.repeatAnchorDay, repeatUntil: effectiveFrom, repeatInterval: existing.repeat === "weekdays" ? 1 : normalizeRepeatInterval(existing.repeatInterval), repeatWeekday: existing.repeatWeekday, repeatWeek: existing.repeatWeek, excludedOccurrences: parseExcludedOccurrences(existing.excludedOccurrences), overrides });
-			inviteErrors.push(...await sendToAttendees(guests, (to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, ...invitationMessage("update", existing.title, existing.description), attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: file }] })));
+			inviteErrors.push(...await sendToAttendees(guests, (to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, ...invitationMessage("update", existing.title, existing.description), attachments: [calendarAttachment("REQUEST", file)] })));
 		}
 		return NextResponse.json(inviteErrors.length ? { ok: true, inviteErrors } : { ok: true });
 	}
 	await db.delete(calendarEvents).where(eq(calendarEvents.id, existing.id));
 	if (canMail) {
 		const file = cancellationFile(existing, input.from!, guests);
-		inviteErrors.push(...await sendToAttendees(guests, (to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, ...invitationMessage("cancel", existing.title), attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: file }] })));
+		inviteErrors.push(...await sendToAttendees(guests, (to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, ...invitationMessage("cancel", existing.title), attachments: [calendarAttachment("CANCEL", file)] })));
 	}
 	return NextResponse.json(inviteErrors.length ? { ok: true, inviteErrors } : { ok: true });
 }

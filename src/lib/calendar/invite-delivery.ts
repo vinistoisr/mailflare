@@ -12,6 +12,11 @@ export async function sendToAttendees(attendees: string[], send: (to: string) =>
 	return failed;
 }
 
+/** The .ics attachment of a calendar mail. The method is stated in the content type as well as in the file, as RFC 6047 asks, so mail clients offer the right actions. */
+export function calendarAttachment(method: "REQUEST" | "CANCEL", content: ArrayBuffer) {
+	return { filename: "invite.ics", type: `text/calendar; method=${method}; charset=utf-8`, content };
+}
+
 /** The subject and plain-text body of a calendar mail: a first invitation, an update to one already sent, or a cancellation. */
 export function invitationMessage(kind: "invite" | "update" | "cancel", title: string, description = ""): { subject: string; text: string } {
 	if (kind === "invite") return { subject: `Invitation: ${title}`, text: description || `You are invited to ${title}.` };
