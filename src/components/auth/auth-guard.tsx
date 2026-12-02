@@ -6,6 +6,7 @@ import { fetchSessionInfo, peekSessionInfo } from "@/hooks/use-current-user";
 import type { AuthGuardProps } from "./auth-guard-types";
 import { LoadingTransition } from "@/components/loading-transition";
 import { saveUserTimeZonePreference } from "@/lib/time/client";
+import { AccessSessionBridge } from "./access-session-bridge";
 
 export function AuthGuard({ children, mode = "protected", requireMailbox, requireRole, requirePrimary, requireFeature, allowAuthenticated }: AuthGuardProps) {
 	const pathname = usePathname();
@@ -89,5 +90,10 @@ export function AuthGuard({ children, mode = "protected", requireMailbox, requir
 	}, []);
 
 	if (mode === "public") return <>{children}</>;
-	return <LoadingTransition ready={authorized}>{children}</LoadingTransition>;
+	return (
+		<LoadingTransition ready={authorized}>
+			<AccessSessionBridge />
+			{children}
+		</LoadingTransition>
+	);
 }

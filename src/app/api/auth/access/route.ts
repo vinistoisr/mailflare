@@ -8,6 +8,7 @@ import {
 	resolveAccessRedirect,
 	verifyAccessJwt,
 } from "@/lib/auth/cf-access";
+import { ACCESS_SIGN_IN_MARKER } from "@/lib/auth/access-marker";
 
 /** Exchanges a verified Cloudflare Access identity for a Mailflare session. Not found unless Access is configured. */
 export async function GET(request: Request) {
@@ -21,5 +22,14 @@ export async function GET(request: Request) {
 	const user = await findUserForAccessEmail(env, email);
 	if (!user) return NextResponse.redirect(fallback);
 
-	return completeLogin(env, request, user.id, { redirectTo: resolveAccessRedirect(url.searchParams.get("next"), url.origin) });
+	const response = await completeLogin(env, request, user.id, { redirectTo: resolveAccessRedirect(url.searchParams.get("next"), url.origin) });
+	// Readable by the page for two minutes: tells it to fetch its own copy of this session's token (AccessSessionBridge).
+	response.cookies.set(ACCESS_SIGN_IN_MARKER, "1", {
+		httpOnly: false,
+		secure: process.env.NODE_ENV === "production",
+		sameSite: "lax",
+		path: "/",
+		maxAge: 120,
+	});
+	return response;
 }

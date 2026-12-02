@@ -194,7 +194,8 @@ const routeFixture = await loadFixture({
 	mocks: {
 		"next/server": "export const NextResponse={json:(data,init)=>Response.json(data,init),redirect:(url)=>new Response(null,{status:307,headers:{Location:String(url)}})};",
 		"@/lib/cloudflare": "export function getEnv(){return globalThis.accessRoute.env}",
-		"@/lib/auth/login-response": "export async function completeLogin(env,request,userId,options){globalThis.accessRoute.logins.push({userId,options});return new Response(null,{status:307,headers:{Location:String(options.redirectTo)}})}",
+		"@/lib/auth/login-response": "export async function completeLogin(env,request,userId,options){globalThis.accessRoute.logins.push({userId,options});const r=new Response(null,{status:307,headers:{Location:String(options.redirectTo)}});r.cookies={set(name,value,opts){globalThis.accessRoute.cookies.push({name,value,opts})}};return r}",
+		"@/lib/auth/access-marker": "export const ACCESS_SIGN_IN_MARKER='mf_access_sso'",
 		"@/lib/auth/cf-access": `export const ACCESS_JWT_HEADER="Cf-Access-Jwt-Assertion";
 			export const isAccessConfigured=(env)=>!!env.CF_ACCESS_TEAM_DOMAIN&&!!env.CF_ACCESS_AUD;
 			export const verifyAccessJwt=async(env,token)=>token==="good"?"person@example.com":null;
@@ -206,7 +207,7 @@ const { GET } = await routeFixture.import();
 after(() => { delete globalThis.accessRoute; routeFixture.dispose(); });
 
 function visit(env, token, query = "") {
-	globalThis.accessRoute = { env, logins: [] };
+	globalThis.accessRoute = { env, logins: [], cookies: [] };
 	return GET(new Request(`https://mail.example.com/api/auth/access${query}`, { headers: token ? { "Cf-Access-Jwt-Assertion": token } : {} }));
 }
 const configured = { CF_ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com", CF_ACCESS_AUD: "aud" };
@@ -228,4 +229,14 @@ test("a verified identity starts a session and goes to the requested page", asyn
 	const response = await visit(configured, "good", "?next=/calendar");
 	assert.equal(response.headers.get("Location"), "https://mail.example.com/calendar");
 	assert.deepEqual(globalThis.accessRoute.logins.map((login) => login.userId), ["u1"]);
+});
+
+test("a sign-in leaves a short-lived marker the page can read", async () => {
+	await visit(configured, "good");
+	const [marker, ...others] = globalThis.accessRoute.cookies;
+	assert.equal(others.length, 0);
+	assert.equal(marker.name, "mf_access_sso");
+	assert.equal(marker.opts.httpOnly, false);
+	assert.equal(marker.opts.maxAge, 120);
+	assert.equal(marker.opts.sameSite, "lax");
 });

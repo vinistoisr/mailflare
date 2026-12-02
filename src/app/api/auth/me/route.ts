@@ -5,6 +5,7 @@ import { getDomainPlatform } from "@/lib/domains/platform";
 import { hasPrimaryDomain, userHasMailboxes } from "@/lib/user";
 import { getLicenseEntitlements } from "@/lib/licenses/service";
 import { hasCloudflareCredentials, isNodeRuntime, isVercelRuntime } from "@/lib/runtime";
+import { isAccessConfigured } from "@/lib/auth/cf-access";
 
 export async function GET(request: Request) {
 	const env = getEnv();
@@ -50,5 +51,6 @@ export async function GET(request: Request) {
 		platform: getDomainPlatform(env),
 		hasMailboxes,
 		isSetup,
+		accessSignIn: isAccessConfigured(env),
 	});
 }

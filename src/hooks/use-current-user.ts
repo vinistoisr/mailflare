@@ -21,6 +21,8 @@ export type SessionInfo = {
 	status: number;
 	hasMailboxes?: boolean;
 	isSetup?: boolean;
+	/** True when Cloudflare Access sign-in is configured (docs/cloudflare-access.md). */
+	accessSignIn?: boolean;
 	managesDns?: boolean;
 	platform?: import("@/lib/domains/platform-types").DomainPlatform;
 	user?: (CurrentUser & { timeZone?: string | null }) | null;
