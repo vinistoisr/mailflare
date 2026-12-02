@@ -71,3 +71,15 @@ test("a name ending in a backslash does not swallow the next recipient in a list
 	assert.deepEqual(address.getEmailAddressList(list), ["a@example.com", "b@example.com"]);
 	assert.equal(address.getEmailDisplayName(address.splitEmailAddressList(list)[0]), "Smith\\");
 });
+
+test("control characters in a display name become spaces, so a name cannot end the header line", () => {
+	const formatted = address.formatEmailAddress("maya@example.com", "Maya\r\nBcc: spy@example.com");
+	assert.equal(formatted, '"Maya Bcc: spy@example.com" <maya@example.com>');
+	assert.doesNotMatch(formatted, /[\r\n]/);
+	assert.equal(address.formatEmailAddress("maya@example.com", "\r\n\t"), "maya@example.com", "a name of only controls is no name");
+	assert.deepEqual(address.parseEmailAddressParts(address.formatEmailAddress("a@example.com", "Tab\there")), { name: "Tab here", address: "a@example.com" });
+});
+
+test("a name made only of control characters is dropped", () => {
+	assert.equal(address.formatEmailAddress("maya@example.com", "\u0001\u0002"), "maya@example.com");
+});

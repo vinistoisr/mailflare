@@ -2,13 +2,18 @@ import type { Address, Mailbox } from "postal-mime";
 import type { EmailAddressParts } from "@/lib/email/address-types";
 import { parseAddress } from "@/lib/utils";
 
+/** A name read from a mail header can hold CR, LF or other control characters; left in, they would end the header line. */
+function flattenDisplayName(name: string): string {
+	return name.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+}
+
 function quoteDisplayName(name: string): string {
 	return `"${name.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
 export function formatEmailAddress(address: string, name?: string | null): string {
 	const normalizedAddress = address.trim();
-	const normalizedName = name?.trim();
+	const normalizedName = name ? flattenDisplayName(name) : "";
 
 	if (!normalizedName) return normalizedAddress;
 	return `${quoteDisplayName(normalizedName)} <${normalizedAddress}>`;

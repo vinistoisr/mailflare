@@ -90,6 +90,9 @@ export function RecipientInput({
 	}
 
 	function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+		// Enter and Tab also confirm an IME composition (Japanese, Chinese, Korean); they must not pick or commit while one is open.
+		// Safari ends the composition before this keydown fires, so isComposing is already false there; it reports keyCode 229.
+		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 		if (suggestionsOpen && visibleSuggestions.length > 0) {
 			if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 				event.preventDefault();
@@ -151,6 +154,8 @@ export function RecipientInput({
 									type="button"
 									aria-label={t("recipient.remove", { address: getEmailAddress(entry) })}
 									className="rounded-full p-0.5 text-neutral-500 hover:bg-neutral-200 hover:text-neutral-700"
+									// mousedown would blur the input and turn the half-typed text into a chip before the click lands.
+									onMouseDown={(event) => event.preventDefault()}
 									onClick={(event) => {
 										event.stopPropagation();
 										onChange(value.filter((item) => item !== entry));
